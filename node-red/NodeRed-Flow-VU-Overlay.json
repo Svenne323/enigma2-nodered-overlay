@@ -1,0 +1,290 @@
+[
+  {
+    "id": "7b1e0c5a9d2f4e01",
+    "type": "tab",
+    "label": "VU+ Overlay",
+    "disabled": false,
+    "info": "Einblendungen auf der VU+ Solo2 über das Plugin NodeRedOverlay.\nIP/Port/Token oben im Function-Node anpassen."
+  },
+  {
+    "id": "7b1e0c5a9d2f4e20",
+    "type": "comment",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Beliebige Quelle (MQTT, Sensor, Dashboard ...) an \"VU+ Overlay-Befehl\" anschließen",
+    "info": "msg.payload = anzuzeigender Wert (Text, Zahl, Liste oder Objekt)\nmsg.overlay = Optionen (mode, title, timeout, format, bgcolor, opacity, ...)",
+    "x": 330,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "7b1e0c5a9d2f4e02",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Popup: einfacher Text",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"mode\":\"popup\",\"title\":\"Info\",\"timeout\":8}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "Hallo aus Node-RED",
+    "payloadType": "str",
+    "x": 200,
+    "y": 100,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e03",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Overlay: Temperatur 21.5",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"mode\":\"overlay\",\"title\":\"Wohnzimmer\",\"format\":\"Temperatur: {value} °C\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "21.5",
+    "payloadType": "num",
+    "x": 200,
+    "y": 160,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e04",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Overlay: mehrere Werte (Objekt)",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"mode\":\"overlay\",\"title\":\"Haus\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "{\"Temperatur\":\"21.5 °C\",\"Luftfeuchte\":\"48 %\",\"Strom\":\"312 W\"}",
+    "payloadType": "json",
+    "x": 200,
+    "y": 220,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e05",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Popup: Türklingel (rot, 15 s)",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"mode\":\"popup\",\"title\":\"Türklingel\",\"timeout\":15,\"bgcolor\":\"#B00020\",\"fontsize\":32}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "Es hat an der Haustür geklingelt",
+    "payloadType": "str",
+    "x": 200,
+    "y": 280,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e06",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Overlay ausblenden",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"action\":\"hide\",\"target\":\"overlay\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "str",
+    "x": 200,
+    "y": 340,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e07",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Alles ausblenden",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"action\":\"hide\",\"target\":\"all\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "str",
+    "x": 200,
+    "y": 400,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e08",
+    "type": "inject",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Status abfragen",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "overlay",
+        "v": "{\"action\":\"status\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "str",
+    "x": 200,
+    "y": 460,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e10"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e10",
+    "type": "function",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "VU+ Overlay-Befehl",
+    "func": "// ===== Einstellungen =====\nconst HOST  = \"192.168.178.21\";   // IP der VU+ Solo2\nconst PORT  = 8099;               // Port aus den Plugin-Einstellungen\nconst TOKEN = \"\";                 // nur falls im Plugin ein Token gesetzt ist\n\n// msg.overlay steuert die Anzeige, z. B.\n// { mode: \"popup\"|\"overlay\", title: \"...\", timeout: 10, format: \"Temp: {value} °C\",\n//   bgcolor: \"#0050A0\", opacity: 80, textcolor: \"#FFFFFF\", fontsize: 28, width: 520,\n//   action: \"show\"|\"hide\"|\"status\", target: \"popup\"|\"overlay\"|\"all\" }\nconst o = Object.assign({}, msg.overlay || {});\nconst action = o.action || \"show\";\ndelete o.action;\n\nlet body = {};\nif (action === \"show\") {\n    const p = msg.payload;\n    if (p !== null && typeof p === \"object\" && !Array.isArray(p) && (\"text\" in p || \"title\" in p)) {\n        body = Object.assign({}, p);                  // Payload ist schon ein fertiger Befehl\n    } else if (p !== null && typeof p === \"object\" && !Array.isArray(p)) {\n        body.text = Object.entries(p).map(([k, v]) => `${k}: ${v}`).join(\"\\n\");\n    } else {\n        let text = Array.isArray(p) ? p.join(\"\\n\") : String(p);\n        if (o.format) text = o.format.split(\"{value}\").join(text);\n        body.text = text;\n    }\n    delete o.format;\n    Object.assign(body, o);                            // msg.overlay hat Vorrang\n} else if (action === \"hide\") {\n    body.target = o.target || \"all\";\n}\nif (TOKEN) body.token = TOKEN;\n\nmsg.method  = action === \"status\" ? \"GET\" : \"POST\";\nmsg.url     = `http://${HOST}:${PORT}/api/${action}`;\nmsg.headers = { \"Content-Type\": \"application/json\" };\nmsg.payload = action === \"status\" ? \"\" : body;\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 500,
+    "y": 280,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e11"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e11",
+    "type": "http request",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "VU+ API",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 700,
+    "y": 280,
+    "wires": [
+      [
+        "7b1e0c5a9d2f4e12"
+      ]
+    ]
+  },
+  {
+    "id": "7b1e0c5a9d2f4e12",
+    "type": "debug",
+    "z": "7b1e0c5a9d2f4e01",
+    "name": "Antwort der Box",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": true,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "payload.ok",
+    "statusType": "msg",
+    "x": 900,
+    "y": 280,
+    "wires": []
+  }
+]
