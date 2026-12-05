@@ -1,0 +1,79 @@
+[
+  {
+    "id": "5c2a7e91b04d3f02",
+    "type": "comment",
+    "name": "Ausgang von \"VU+ Overlay-Rotation\" mit dem Node \"VU+ Overlay-Befehl\" verbinden",
+    "info": "Datenquelle an den Eingang anschließen: Daten werden nur gemerkt.\nmsg.topic \"start\" startet die Rotation (z. B. Zeitplan, Dashboard-Knopf, TV eingeschaltet), \"stop\" beendet sie.\nEinstellungen oben im Code: DAUER_S, RUNDEN, AUTOSTART, MAX_ALTER_MIN, BLOECKE.",
+    "x": 410,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "5c2a7e91b04d3f03",
+    "type": "inject",
+    "name": "Start mit Testdaten",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "start",
+    "payload": "{\"wetter\":{\"datatimestamp\":1796495561,\"temperature\":-1.7,\"dewpoint\":-2.2,\"wetbulbtemperature\":-1.92,\"humidity\":96,\"airpress_rel\":1039.2,\"precipitation\":0,\"itsraining\":false,\"temp2\":16.5,\"temp3\":-0.61,\"temp4\":18,\"soilmoisture2\":62,\"soilmoisture3\":94,\"soilmoisture4\":55,\"indoortemperature\":21.8,\"indoorhumidity\":43,\"tp_in\":8.67,\"tp_out\":-2.25,\"tp2\":9.2,\"tp3\":-1.45,\"tp4\":8.83,\"uv\":0,\"solar\":0,\"precipitation_1h\":0,\"precipitation_24h\":0,\"tempOutMin\":-1.7,\"tempOutMax\":-0.1,\"humOutMin\":96,\"humOutMax\":96,\"airpOutMin\":1038.5,\"airpOutMax\":1040.6,\"rainrate\":0,\"rain_average_3h\":0,\"rain_average_6h\":0,\"rain_average_12h\":0,\"rain_average_24h\":0,\"rain_average_48h\":0,\"rain_total_3h\":0,\"rain_total_6h\":0,\"rain_total_12h\":0,\"rain_total_24h\":0,\"rain_total_48h\":0},\"solarman\":{\"Zeit\":\"2026.12.05 19:33:23\",\"total\":3155.196,\"gestern\":0.124,\"heute\":0.114,\"jetzt\":0},\"gaszaehler\":{\"Time\":\"2026-12-05T19:34:09\",\"Gas\":{\"total\":2060.68}},\"volkszaehler\":{\"power_in_gestern\":11.28,\"power_out_gestern\":0.02,\"total_in_end_day\":3757.08,\"total_out_end_day\":4026.39,\"power_in_heute\":9.34,\"power_out_heute\":0.03,\"eigen_heute\":2.98,\"eigen_gestern\":2.08,\"eigen_jetzt\":1.38,\"power_cur_pos\":512,\"power_cur_neg\":0,\"currentCount\":2349,\"total_in_brutto\":3766.42,\"total_out_brutto\":4026.42,\"netto_in_yy\":4104.42,\"netto_out_yy\":4049.42,\"powerBezug\":9.269}}",
+    "payloadType": "json",
+    "x": 170,
+    "y": 120,
+    "wires": [
+      [
+        "5c2a7e91b04d3f05"
+      ]
+    ]
+  },
+  {
+    "id": "5c2a7e91b04d3f04",
+    "type": "inject",
+    "name": "Stopp",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "stop",
+    "x": 150,
+    "y": 180,
+    "wires": [
+      [
+        "5c2a7e91b04d3f05"
+      ]
+    ]
+  },
+  {
+    "id": "5c2a7e91b04d3f05",
+    "type": "function",
+    "name": "VU+ Overlay-Rotation",
+    "func": "// =====================================================================\n// VU+ Overlay-Rotation  ·  Werte blockweise im Wechsel einblenden\n// Ausgang -> Eingang des Nodes \"VU+ Overlay-Befehl\"\n//\n// Eingang:\n//   msg.payload = Datenobjekt (wetter, solarman, gaszaehler, volkszaehler)\n//                -> wird nur gemerkt (AUTOSTART = false)\n//   msg.topic = \"start\"  -> Rotation starten (mit den zuletzt gemerkten Daten;\n//                           ein mitgeschicktes Datenobjekt wird vorher übernommen)\n//   msg.topic = \"stop\"   -> sofort beenden und ausblenden\n//   msg.dauer = 8        -> optional: Sekunden pro Block für diesen Durchlauf\n// =====================================================================\n\n// ===== Einstellungen =====\nconst DAUER_S   = 5;        // Anzeigedauer je Block in Sekunden\nconst RUNDEN    = 3;        // wie oft alle Blöcke gezeigt werden\nconst AUTOSTART = false;    // false: Daten nur merken, Start nur mit msg.topic = \"start\"\n                            // true: neue Daten starten die Rotation, wenn sie gerade nicht läuft\nconst FARBE     = \"#0050A0\";\nconst MAX_ALTER_MIN = 30;   // ältere Daten werden als \"veraltet\" markiert (0 = keine Prüfung)\nconst FARBE_ALT = \"#D9480F\";\n\n// Zeitstempel je Datenquelle (erster Teil des Pfads). Quellen ohne Eintrag werden nicht geprüft.\nconst ZEITSTEMPEL = {\n    wetter:     \"wetter.datatimestamp\",   // Unix-Zeit in Sekunden\n    solarman:   \"solarman.Zeit\",          // \"2026.12.05 19:33:23\"\n    gaszaehler: \"gaszaehler.Time\"         // \"2026-12-05T19:34:09\"\n};\n\n// Je Block: Überschrift + genau 2 Werte. pfad = Ort im Datenobjekt (ohne \"payload.\").\n// typ \"janein\" zeigt true/false als Text an.\nconst BLOECKE = [\n    { titel: \"Außen\", werte: [\n        { name: \"Temp\",        pfad: \"wetter.temperature\",        einheit: \"°C\",   stellen: 1 },\n        { name: \"Humidity\",    pfad: \"wetter.humidity\",           einheit: \"%\",    stellen: 0 } ] },\n    { titel: \"Wohnzimmer\", werte: [\n        { name: \"Temp\",        pfad: \"wetter.indoortemperature\",  einheit: \"°C\",   stellen: 1 },\n        { name: \"Humidity\",    pfad: \"wetter.indoorhumidity\",     einheit: \"%\",    stellen: 0 } ] },\n    { titel: \"Niederschlag\", werte: [\n        { name: \"Regenstatus\", pfad: \"wetter.itsraining\",         typ: \"janein\", texte: [\"kein Regen\", \"es regnet\"] },\n        { name: \"Regenstärke\", pfad: \"wetter.rainrate\",           einheit: \"mm/h\", stellen: 1 } ] },\n    { titel: \"Ablesewert Zähler\", werte: [\n        { name: \"Bezug\",       pfad: \"volkszaehler.total_in_brutto\",  einheit: \"kWh\", stellen: 1 },\n        { name: \"Einspeisung\", pfad: \"volkszaehler.total_out_brutto\", einheit: \"kWh\", stellen: 1 } ] },\n    { titel: \"Energie\", werte: [\n        { name: \"Bezug jetzt\",       pfad: \"volkszaehler.power_cur_pos\", einheit: \"W\", stellen: 0 },\n        { name: \"Einspeisung jetzt\", pfad: \"volkszaehler.power_cur_neg\", einheit: \"W\", stellen: 0 } ] }\n];\n\n// ===== Ablauf =====\nconst topic = String(msg.topic || \"\").toLowerCase();\n\nif (topic === \"stop\" || msg.stop === true) {\n    beenden(true);\n    return null;\n}\n\nif (msg.payload !== null && typeof msg.payload === \"object\" && !Array.isArray(msg.payload)) {\n    context.set(\"daten\", msg.payload);           // immer die neuesten Werte merken\n}\n\nconst laeuft = context.get(\"laeuft\") === true;\nconst startwunsch = topic === \"start\" || msg.start === true;\n\nif (!context.get(\"daten\")) {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"keine Daten\" });\n    if (startwunsch) node.warn(\"Rotation nicht gestartet: noch keine Daten empfangen\");\n    return null;\n}\n\nif (laeuft && !startwunsch) {\n    return null;                                 // läuft schon: nur Daten aktualisiert\n}\nif (startwunsch || AUTOSTART) {\n    starten(Number(msg.dauer) > 0 ? Number(msg.dauer) : DAUER_S);\n}\nreturn null;\n\n// ===== Hilfsfunktionen =====\nfunction starten(dauer) {\n    beenden(false);\n    context.set(\"laeuft\", true);\n    const gesamt = BLOECKE.length * RUNDEN;\n    let schritt = 0;\n    const tick = function () {\n        if (schritt >= gesamt) {\n            beenden(true);\n            return;\n        }\n        const block = BLOECKE[schritt % BLOECKE.length];\n        const daten = context.get(\"daten\") || {};\n        const zeilen = block.werte.map(w => w.name + \": \" + formatieren(lesen(daten, w.pfad), w));\n        const alt = veraltet(daten, block);\n        node.send({\n            payload: { title: block.titel + (alt ? \" (veraltet)\" : \"\"), text: zeilen },\n            // timeout als Sicherheitsnetz: ab Plugin v1.2 blendet sich das Overlay\n            // selbst aus, falls Node-RED mitten in der Rotation stoppt\n            overlay: { mode: \"overlay\", bgcolor: alt ? FARBE_ALT : (block.farbe || FARBE), timeout: dauer + 3 }\n        });\n        node.status({ fill: \"blue\", shape: \"dot\",\n            text: block.titel + \" · Runde \" + (Math.floor(schritt / BLOECKE.length) + 1) + \"/\" + RUNDEN });\n        schritt++;\n        context.set(\"timer\", setTimeout(tick, dauer * 1000));\n    };\n    tick();\n}\n\nfunction beenden(ausblenden) {\n    const t = context.get(\"timer\");\n    if (t) clearTimeout(t);\n    context.set(\"timer\", null);\n    const lief = context.get(\"laeuft\") === true;\n    context.set(\"laeuft\", false);\n    if (ausblenden && lief) {\n        node.send({ payload: \"\", overlay: { action: \"hide\", target: \"overlay\" } });\n        node.status({ fill: \"grey\", shape: \"ring\", text: \"ausgeblendet\" });\n    } else if (ausblenden) {\n        node.status({ fill: \"grey\", shape: \"ring\", text: \"bereit\" });\n    }\n}\n\nfunction veraltet(daten, block) {\n    if (!(MAX_ALTER_MIN > 0)) return false;\n    const quellen = Array.from(new Set(block.werte.map(w => w.pfad.split(\".\")[0])));\n    return quellen.some(q => {\n        if (!ZEITSTEMPEL[q]) return false;\n        const ms = zeitInMs(lesen(daten, ZEITSTEMPEL[q]));\n        if (ms === null) return false;               // kein lesbarer Zeitstempel: nicht markieren\n        return Date.now() - ms > MAX_ALTER_MIN * 60000;\n    });\n}\n\nfunction zeitInMs(v) {\n    if (typeof v === \"number\" && isFinite(v)) return v < 1e12 ? v * 1000 : v;\n    if (typeof v === \"string\" && v.trim() !== \"\") {\n        const s = v.trim().replace(/^(\\d{4})\\.(\\d{2})\\.(\\d{2})[ T]/, \"$1-$2-$3T\").replace(\" \", \"T\");\n        const ms = Date.parse(s);\n        return isNaN(ms) ? null : ms;\n    }\n    return null;\n}\n\nfunction lesen(obj, pfad) {\n    return pfad.split(\".\").reduce((o, k) => (o !== null && o !== undefined ? o[k] : undefined), obj);\n}\n\nfunction formatieren(v, w) {\n    if (w.typ === \"janein\") {\n        if (v === undefined || v === null || v === \"\") return \"–\";\n        const an = v === true || v === 1 || String(v).toLowerCase() === \"true\";\n        return (w.texte || [\"nein\", \"ja\"])[an ? 1 : 0];\n    }\n    const n = typeof v === \"string\" && v.trim() !== \"\" ? Number(v) : v;\n    if (typeof n !== \"number\" || !isFinite(n)) return \"–\";\n    let s;\n    try {\n        s = n.toLocaleString(\"de-DE\", { minimumFractionDigits: w.stellen, maximumFractionDigits: w.stellen });\n    } catch (e) {\n        s = n.toFixed(w.stellen).replace(\".\", \",\");\n    }\n    return w.einheit ? s + \" \" + w.einheit : s;\n}\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "// Beim Deploy/Stopp laufende Rotation sauber beenden\nclearTimeout(context.get(\"timer\"));\ncontext.set(\"timer\", null);\ncontext.set(\"laeuft\", false);",
+    "libs": [],
+    "x": 420,
+    "y": 150,
+    "wires": [
+      []
+    ]
+  }
+]

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-# NodeRedOverlay  -  Version 1.1
+# NodeRedOverlay  -  Version 1.3
 # Einblendungen aus Node-RED auf dem TV-Bild (Enigma2, z. B. VTi auf VU+ Solo2)
 # https://github.com/Svenne323/enigma2-nodered-overlay
 #
@@ -19,6 +19,7 @@
 #     POST/GET /api/show    Text einblenden (mode = popup | overlay)
 #     POST/GET /api/hide    ausblenden (target = popup | overlay | all)
 #     GET      /api/status  aktueller Zustand
+# - Ein-/Ausblenden per Fernbedienungstaste im TV-Bild (meldet start/stop an Node-RED)
 # - blaue, halbtransparente Box mit runden Ecken unten rechts, weisse Schrift,
 #   fette Titelzeile
 # - alle Werte in den Plugin-Einstellungen voreinstellbar und pro Aufruf ueberschreibbar
@@ -40,7 +41,7 @@ import Screens.Standby
 from Components.ActionMap import ActionMap
 from Components.Label import Label
 from Components.ConfigList import ConfigListScreen
-from Components.config import config, configfile, ConfigSubsection, \
+from Components.config import config, configfile, ConfigSubsection, ConfigSelection, \
     ConfigYesNo, ConfigInteger, ConfigText, getConfigListEntry
 
 from twisted.internet import reactor, defer
@@ -67,7 +68,7 @@ else:
     text_type = str
 
 LOG = "[NodeRedOverlay]"
-VERSION = "1.1"
+VERSION = "1.3"
 
 # ---------------------------------------------------------------------------
 # Einstellungen
@@ -82,12 +83,16 @@ cfg.width = ConfigInteger(default=520, limits=(100, 1900))
 cfg.fontsize = ConfigInteger(default=28, limits=(10, 100))
 cfg.titlefontsize = ConfigInteger(default=32, limits=(10, 100))
 cfg.padding = ConfigInteger(default=16, limits=(0, 100))
-cfg.margin_right = ConfigInteger(default=24, limits=(0, 800))
-cfg.margin_bottom = ConfigInteger(default=24, limits=(0, 800))
-cfg.radius = ConfigInteger(default=12, limits=(0, 50))
-cfg.bgcolor = ConfigText(default="#0050A0", fixed_size=False)
-cfg.opacity = ConfigInteger(default=80, limits=(0, 100))
+cfg.margin_right = ConfigInteger(default=4, limits=(0, 800))
+cfg.margin_bottom = ConfigInteger(default=4, limits=(0, 800))
+cfg.radius = ConfigInteger(default=25, limits=(0, 50))
+cfg.bgcolor = ConfigText(default="#343A40", fixed_size=False)
+cfg.opacity = ConfigInteger(default=60, limits=(0, 100))
 cfg.textcolor = ConfigText(default="#FFFFFF", fixed_size=False)
+HOTKEYS = [("green_short", "Grün (kurz)"), ("green_long", "Grün (lang)"), ("yellow_long", "Gelb (lang)"),
+    ("text_long", "TEXT (lang)"), ("off", "aus")]
+cfg.hotkey = ConfigSelection(default="green_short", choices=HOTKEYS)
+cfg.nodered_url = ConfigText(default="http://192.168.178.102:1880/vu-overlay/taste", fixed_size=False)
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +162,8 @@ def build_params(data):
         "text": make_text(data.get("text", "")),
         "title": make_text(data.get("title", "")),
         "timeout": to_int(data.get("timeout"), cfg.timeout.value, 0, 3600),
+        # Overlay: blendet sich nur aus, wenn timeout ausdruecklich angegeben ist (> 0)
+        "overlay_timeout": to_int(data.get("timeout"), 0, 0, 86400) if data.get("timeout") not in (None, "") else 0,
         "width": to_int(data.get("width"), cfg.width.value, 100, 1900),
         "fontsize": to_int(data.get("fontsize"), cfg.fontsize.value, 10, 100),
         "titlefontsize": to_int(data.get("titlefontsize"), cfg.titlefontsize.value, 10, 100),
@@ -322,10 +329,13 @@ class OverlayController(object):
         self.dialogs = {"popup": None, "overlay": None}
         self.texts = {"popup": "", "overlay": ""}
         self.popup_timer = eTimer()
+        self.overlay_timer = eTimer()
         try:
             self.popup_timer_conn = self.popup_timer.timeout.connect(self.hidePopup)
+            self.overlay_timer_conn = self.overlay_timer.timeout.connect(self.hideOverlay)
         except AttributeError:
             self.popup_timer.callback.append(self.hidePopup)
+            self.overlay_timer.callback.append(self.hideOverlay)
 
     def show(self, params):
         if Screens.Standby.inStandby:
@@ -342,8 +352,13 @@ class OverlayController(object):
             self.popup_timer.stop()
             if params["timeout"] > 0:
                 self.popup_timer.start(params["timeout"] * 1000, True)
-        return {"shown": slot, "width": dlg.box_width, "height": dlg.box_height,
-            "timeout": params["timeout"] if slot == "popup" else 0}
+            timeout = params["timeout"]
+        else:
+            self.overlay_timer.stop()
+            timeout = params["overlay_timeout"]
+            if timeout > 0:
+                self.overlay_timer.start(timeout * 1000, True)
+        return {"shown": slot, "width": dlg.box_width, "height": dlg.box_height, "timeout": timeout}
 
     def hide(self, target="all"):
         if target not in ("popup", "overlay", "all"):
@@ -352,12 +367,18 @@ class OverlayController(object):
         for t in targets:
             if t == "popup":
                 self.popup_timer.stop()
+            else:
+                self.overlay_timer.stop()
             self._destroy(t)
         self._position()
         return {"hidden": list(targets)}
 
     def hidePopup(self):
         self._destroy("popup")
+        self._position()
+
+    def hideOverlay(self):
+        self._destroy("overlay")
         self._position()
 
     def status(self):
@@ -554,6 +575,8 @@ class NodeRedOverlaySetup(ConfigListScreen, Screen):
             getConfigListEntry("Abstand rechts", cfg.margin_right),
             getConfigListEntry("Abstand unten", cfg.margin_bottom),
             getConfigListEntry("Eckenradius (0 = eckig)", cfg.radius),
+            getConfigListEntry("Taste zum Ein-/Ausblenden", cfg.hotkey),
+            getConfigListEntry("Node-RED-Adresse für die Taste", cfg.nodered_url),
             getConfigListEntry("Hintergrundfarbe", cfg.bgcolor),
             getConfigListEntry("Deckkraft Hintergrund (%)", cfg.opacity),
             getConfigListEntry("Schriftfarbe", cfg.textcolor),
@@ -616,6 +639,160 @@ class NodeRedOverlaySetup(ConfigListScreen, Screen):
 
 
 # ---------------------------------------------------------------------------
+# Fernbedienungstaste: Ein-/Ausblenden im TV-Bild
+# ---------------------------------------------------------------------------
+KEYMAP_XML = """<keymap>
+    <map context="NodeRedOverlayHotkeyActions">
+        <key id="KEY_GREEN" mapto="green_m" flags="m" />
+        <key id="KEY_GREEN" mapto="green_b" flags="b" />
+        <key id="KEY_GREEN" mapto="green_l" flags="l" />
+        <key id="KEY_YELLOW" mapto="yellow_m" flags="m" />
+        <key id="KEY_YELLOW" mapto="yellow_b" flags="b" />
+        <key id="KEY_YELLOW" mapto="yellow_l" flags="l" />
+        <key id="KEY_TEXT" mapto="text_m" flags="m" />
+        <key id="KEY_TEXT" mapto="text_b" flags="b" />
+        <key id="KEY_TEXT" mapto="text_l" flags="l" />
+    </map>
+</keymap>
+"""
+KEYMAP_FILE = "/tmp/NodeRedOverlay_keymap.xml"
+
+
+def load_keymap():
+    try:
+        with open(KEYMAP_FILE, "w") as f:
+            f.write(KEYMAP_XML)
+        import keymapparser
+        keymapparser.readKeymap(KEYMAP_FILE)
+        return True
+    except Exception as e:
+        print(LOG, "Tastenbelegung nicht ladbar:", e)
+        return False
+
+
+def key_event(key, flag):
+    """Gibt 1 zurueck, wenn die Taste von uns verarbeitet wurde, sonst 0 (normale Funktion)."""
+    mode = cfg.hotkey.value
+    if mode == "off" or not mode.startswith(key + "_"):
+        return 0
+    if mode.endswith("_short"):
+        if flag == "m":
+            toggle_from_remote()
+        return 1                       # auch Loslassen/Langdruck abfangen
+    # lange Variante: kurzer Druck behaelt seine normale Funktion
+    if flag == "l":
+        toggle_from_remote()
+        return 1
+    return 0
+
+
+def make_actions():
+    acts = {}
+    for key in ("green", "yellow", "text"):
+        for flag in ("m", "b", "l"):
+            acts["%s_%s" % (key, flag)] = (lambda k=key, f=flag: key_event(k, f))
+    return acts
+
+
+def install_infobar_hook():
+    """Haengt eine Tastenbelegung mit hoher Prioritaet an das TV-Bild (InfoBar)."""
+    try:
+        from Screens.InfoBar import InfoBar
+    except Exception as e:
+        print(LOG, "InfoBar nicht gefunden:", e)
+        return
+    if getattr(InfoBar, "_nro_hooked", False):
+        return
+    orig_init = InfoBar.__init__
+
+    def new_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        attach_actions(self)
+    InfoBar.__init__ = new_init
+    InfoBar._nro_hooked = True
+    inst = getattr(InfoBar, "instance", None)
+    if inst is not None:
+        attach_actions(inst, running=True)
+
+
+def attach_actions(screen, running=False):
+    try:
+        amap = ActionMap(["NodeRedOverlayHotkeyActions"], make_actions(), -10)
+        screen["NodeRedOverlayHotkeyActions"] = amap
+        if running:
+            amap.execBegin()
+    except Exception as e:
+        print(LOG, "Tastenbelegung nicht aktiv:", e)
+
+
+_remote_busy = [False]
+
+
+def toggle_from_remote():
+    """Sichtbar -> ausblenden + 'stop'; nichts sichtbar -> 'start' an Node-RED."""
+    if _controller is None:
+        return
+    if _controller.isShown("overlay") or _controller.isShown("popup"):
+        _controller.hide("all")
+        notify_nodered("stop")
+    else:
+        notify_nodered("start")
+
+
+def notify_nodered(action):
+    url = to_native(cfg.nodered_url.value).strip()
+    if not url:
+        feedback("Keine Node-RED-Adresse eingestellt")
+        return
+    if _remote_busy[0]:
+        return
+    _remote_busy[0] = True
+    body = {"aktion": action, "quelle": "fernbedienung"}
+    token = to_native(cfg.token.value).strip()
+    if token:
+        body["token"] = token
+    data = json.dumps(body)
+    if not PY2:
+        data = data.encode("utf-8")
+    try:
+        from twisted.web.client import Agent, FileBodyProducer
+        from twisted.web.http_headers import Headers
+        from io import BytesIO
+        agent = Agent(reactor, connectTimeout=4)
+        d = agent.request(b"POST", url.encode("utf-8") if not PY2 else url,
+            Headers({b"Content-Type": [b"application/json"]}), FileBodyProducer(BytesIO(data)))
+    except Exception as e:
+        _remote_busy[0] = False
+        feedback("Node-RED: %s" % to_native(e))
+        return
+
+    def ok(resp):
+        _remote_busy[0] = False
+        if resp.code >= 300:
+            feedback("Node-RED antwortet mit Fehler %d" % resp.code)
+
+    def fail(err):
+        _remote_busy[0] = False
+        print(LOG, "Node-RED nicht erreichbar:", err.getErrorMessage())
+        feedback("Node-RED nicht erreichbar")
+    d.addCallbacks(ok, fail)
+
+
+def feedback(msg):
+    if _controller is None:
+        return
+    try:
+        _controller.show(build_params({"mode": "popup", "title": "Node-RED Overlay", "text": msg,
+            "timeout": 4, "bgcolor": "#C92A2A"}))
+    except Exception as e:
+        print(LOG, msg, e)
+
+
+def extensions_toggle(session, **kwargs):
+    toggle_from_remote()
+
+
+# ---------------------------------------------------------------------------
 # Plugin-Einstieg
 # ---------------------------------------------------------------------------
 def sessionstart(reason, **kwargs):
@@ -624,6 +801,8 @@ def sessionstart(reason, **kwargs):
     if reason == 0 and session is not None and _controller is None:
         _controller = OverlayController(session)
         start_server()
+        if load_keymap():
+            install_infobar_hook()
 
 
 def main(session, **kwargs):
@@ -636,4 +815,7 @@ def Plugins(**kwargs):
         PluginDescriptor(name="Node-RED Overlay",
             description="Einblendungen aus Node-RED - Einstellungen",
             where=PluginDescriptor.WHERE_PLUGINMENU, fnc=main),
+        PluginDescriptor(name="Node-RED Overlay ein/aus",
+            description="Rotation starten oder Einblendungen ausblenden",
+            where=PluginDescriptor.WHERE_EXTENSIONSMENU, fnc=extensions_toggle),
     ]

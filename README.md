@@ -9,9 +9,11 @@ Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blend
 
 | Datei | Inhalt |
 | --- | --- |
-| [Releases](../../releases) | Plugin als ZIP, ausführliche Anleitung (PDF, 32 Seiten), Kurzanleitung (PDF, 2 Seiten) |
+| [Releases](../../releases) | Plugin als ZIP, ausführliche Anleitung (PDF, 34 Seiten), Kurzanleitung (PDF, 2 Seiten) |
 | [`NodeRedOverlay/`](NodeRedOverlay) | Quellcode des Plugins (2 Dateien) |
 | [`node-red/NodeRed-Flow-VU-Overlay.json`](node-red/NodeRed-Flow-VU-Overlay.json) | Beispiel-Flow zum Import in Node-RED |
+| [`node-red/NodeRed-Overlay-Rotation.json`](node-red/NodeRed-Overlay-Rotation.json) | Rotation: mehrere Werte blockweise im Wechsel einblenden |
+| [`node-red/NodeRed-Overlay-Taste.json`](node-red/NodeRed-Overlay-Taste.json) | Empfang des Tastendrucks vom Receiver (Start/Stopp der Rotation) |
 
 ## Funktionen
 
@@ -19,6 +21,9 @@ Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blend
 - Fette Titelzeile, beliebig viele Textzeilen, automatische Höhe
 - Farbe, Deckkraft, Schriftgröße, Breite, Abstände, Eckenradius und Dauer einstellbar – im Plugin-Menü und pro Befehl
 - Eigene HTTP-Schnittstelle (Port 8099): `/api/show`, `/api/hide`, `/api/status`
+- Overlays können sich nach einer angegebenen Zeit selbst ausblenden (ab Version 1.2)
+- Rotation für Node-RED: viele Werte blockweise im Wechsel, mit Hinweis auf veraltete Daten
+- Ein- und Ausblenden per Fernbedienung (Standard: grüne Taste im TV-Bild, ab Version 1.3)
 - Optionales Token als Schutz im Heimnetz
 - Läuft unter Python 2.7 und Python 3
 
@@ -39,6 +44,7 @@ Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blend
 3. Oberfläche neu starten: `http://<IP>/api/powerstate?newstate=3`
 4. Test: `http://<IP>:8099/api/show?text=Hallo`
 5. In Node-RED den Flow aus `node-red/` importieren, im Node **VU+ Overlay-Befehl** die IP eintragen, **Übernahme** klicken.
+6. Optional: Rotation und Tasten-Flow importieren und verbinden, im Plugin-Menü Taste und Node-RED-Adresse einstellen.
 
 Alle Schritte mit Grafiken und Fehlerbehebung stehen in der ausführlichen Anleitung (siehe Releases).
 
@@ -55,7 +61,7 @@ curl -X POST http://192.168.178.21:8099/api/show \
 | `text` | – | Text, Zahl, Liste (Zeilen) oder Objekt („Name: Wert“) |
 | `title` | leer | fette Titelzeile |
 | `mode` | `popup` | `popup` oder `overlay` |
-| `timeout` | 10 | Popup-Dauer in Sekunden, 0 = bis zum Ausblenden |
+| `timeout` | 10 / – | Popup: Dauer in Sekunden, 0 = bis zum Ausblenden. Overlay: nur wenn angegeben, dann blendet es sich danach aus |
 | `bgcolor` / `textcolor` | `#0050A0` / `#FFFFFF` | Farben |
 | `opacity` | 80 | Deckkraft des Hintergrunds in % |
 | `width`, `fontsize`, `titlefontsize` | 520, 28, 32 | Größen in Pixeln |
@@ -75,7 +81,7 @@ Nutzung auf eigene Gefahr. VU+ und alle anderen genannten Marken gehören ihren 
 
 Doorbell, laundry done, room temperature, weather data: this Enigma2 plugin shows text and readings in a semi-transparent blue box with rounded corners in the bottom-right corner of the live TV picture. The programme keeps running and the remote control stays fully usable.
 
-**Features:** popup (disappears after a set time) and overlay (stays on screen), bold title line, configurable colour, opacity, font size, width, margins, corner radius and duration (plugin menu or per command), its own HTTP API on port 8099 (`/api/show`, `/api/hide`, `/api/status`), optional token, Python 2.7 and 3.
+**Features:** popup (disappears after a set time) and overlay (stays on screen, optionally hides itself after a given `timeout`), a rotation node for Node-RED that cycles through blocks of values, start/stop with a remote-control key (default: green), bold title line, configurable colour, opacity, font size, width, margins, corner radius and duration (plugin menu or per command), its own HTTP API on port 8099 (`/api/show`, `/api/hide`, `/api/status`), optional token, Python 2.7 and 3.
 
 **Requirements:** an Enigma2 receiver (tested with VU+ Solo² and VTi 15.0.04), Node-RED (version 2 or later) on the same home network, and a computer to copy the files.
 

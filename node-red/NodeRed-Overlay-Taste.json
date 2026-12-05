@@ -1,0 +1,73 @@
+[
+  {
+    "id": "6d3b8f20c15e4a01",
+    "type": "comment",
+    "name": "Taste am Receiver: Ausgang 2 von \"Taste auswerten\" mit \"VU+ Overlay-Rotation\" verbinden",
+    "info": "Die App (ab Version 1.3) schickt beim Tastendruck {\"aktion\":\"start\"} oder {\"aktion\":\"stop\"} an http://192.168.178.102:1880/vu-overlay/taste.\nBrowser-Test: http://192.168.178.102:1880/vu-overlay/taste?aktion=start",
+    "x": 390,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "6d3b8f20c15e4a02",
+    "type": "http in",
+    "name": "Taste (POST)",
+    "url": "/vu-overlay/taste",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 360,
+    "wires": [
+      [
+        "6d3b8f20c15e4a04"
+      ]
+    ]
+  },
+  {
+    "id": "6d3b8f20c15e4a03",
+    "type": "http in",
+    "name": "Taste (Browser-Test)",
+    "url": "/vu-overlay/taste",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 180,
+    "y": 420,
+    "wires": [
+      [
+        "6d3b8f20c15e4a04"
+      ]
+    ]
+  },
+  {
+    "id": "6d3b8f20c15e4a04",
+    "type": "function",
+    "name": "Taste auswerten",
+    "func": "// Tastendruck vom Receiver: {\"aktion\": \"start\" | \"stop\"}\n// Ausgang 1 -> \"http response\" (Antwort an die Box)\n// Ausgang 2 -> Eingang von \"VU+ Overlay-Rotation\"\nconst TOKEN = \"\";   // gleiches Token wie im Plugin; leer = keine Prüfung\n\nconst body = (msg.payload && typeof msg.payload === \"object\") ? msg.payload : {};\nconst q = (msg.req && msg.req.query) || {};\nconst aktion = String(body.aktion || q.aktion || \"\").toLowerCase();\nconst token = String(body.token || q.token || \"\");\n\nif (TOKEN && token !== TOKEN) {\n    msg.statusCode = 401;\n    msg.payload = { ok: false, error: \"Token fehlt oder ist falsch\" };\n    return [msg, null];\n}\nif (aktion !== \"start\" && aktion !== \"stop\") {\n    msg.statusCode = 400;\n    msg.payload = { ok: false, error: \"aktion muss start oder stop sein\" };\n    return [msg, null];\n}\n\nnode.status({ fill: aktion === \"start\" ? \"green\" : \"grey\", shape: \"dot\",\n              text: aktion + \" · \" + new Date().toLocaleTimeString(\"de-DE\") });\nmsg.statusCode = 200;\nmsg.payload = { ok: true, aktion: aktion };\nreturn [msg, { topic: aktion, quelle: \"fernbedienung\" }];\n",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 420,
+    "y": 390,
+    "wires": [
+      [
+        "6d3b8f20c15e4a05"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "6d3b8f20c15e4a05",
+    "type": "http response",
+    "name": "Antwort an die Box",
+    "statusCode": "",
+    "headers": {},
+    "x": 660,
+    "y": 360,
+    "wires": []
+  }
+]
