@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-# NodeRedOverlay  -  Version 1.3
+# NodeRedOverlay  -  Version 1.4
 # Einblendungen aus Node-RED auf dem TV-Bild (Enigma2, z. B. VTi auf VU+ Solo2)
 # https://github.com/Svenne323/enigma2-nodered-overlay
 #
@@ -19,8 +19,10 @@
 #     POST/GET /api/show    Text einblenden (mode = popup | overlay)
 #     POST/GET /api/hide    ausblenden (target = popup | overlay | all)
 #     GET      /api/status  aktueller Zustand
+#     GET      /api/debug   Diagnose: Bildschirme, Ebenen, sichtbare Boxen
 # - Ein-/Ausblenden per Fernbedienungstaste im TV-Bild (meldet start/stop an Node-RED)
-# - blaue, halbtransparente Box mit runden Ecken unten rechts, weisse Schrift,
+# - Bilder (Fotos) und Symbole/Logos aus dem Heimnetz (JPG, PNG)
+# - anthrazitfarbene, halbtransparente Box mit runden Ecken unten rechts, weisse Schrift,
 #   fette Titelzeile
 # - alle Werte in den Plugin-Einstellungen voreinstellbar und pro Aufruf ueberschreibbar
 #
@@ -34,12 +36,17 @@ import os
 import sys
 
 from enigma import getDesktop, eTimer, eSize, ePoint
+try:
+    from enigma import ePicLoad
+except ImportError:
+    ePicLoad = None
 
 from Plugins.Plugin import PluginDescriptor
 from Screens.Screen import Screen
 import Screens.Standby
 from Components.ActionMap import ActionMap
 from Components.Label import Label
+from Components.Pixmap import Pixmap
 from Components.ConfigList import ConfigListScreen
 from Components.config import config, configfile, ConfigSubsection, ConfigSelection, \
     ConfigYesNo, ConfigInteger, ConfigText, getConfigListEntry
@@ -68,7 +75,7 @@ else:
     text_type = str
 
 LOG = "[NodeRedOverlay]"
-VERSION = "1.3"
+VERSION = "1.5"
 
 # ---------------------------------------------------------------------------
 # Einstellungen
@@ -92,7 +99,16 @@ cfg.textcolor = ConfigText(default="#FFFFFF", fixed_size=False)
 HOTKEYS = [("green_short", "Grün (kurz)"), ("green_long", "Grün (lang)"), ("yellow_long", "Gelb (lang)"),
     ("text_long", "TEXT (lang)"), ("off", "aus")]
 cfg.hotkey = ConfigSelection(default="green_short", choices=HOTKEYS)
+# Eigene Taste bei der Wiedergabe von Aufnahmen (MoviePlayer): dort sind kurze Farbtasten meist belegt
+HOTKEYS_PLAY = [("off", "aus"), ("same", "wie im Live-TV"), ("red_long", "Rot (lang)"), ("green_long", "Grün (lang)"),
+    ("yellow_long", "Gelb (lang)"), ("blue_long", "Blau (lang)"), ("text_long", "TEXT (lang)"),
+    ("info_long", "INFO (lang)"), ("help_long", "HELP (lang)")]
+cfg.hotkey_play = ConfigSelection(default="off", choices=HOTKEYS_PLAY)
+cfg.zposition = ConfigInteger(default=100, limits=(1, 999))   # Ebene der Box: hoeher = vor anderen Bildschirmen
 cfg.nodered_url = ConfigText(default="http://192.168.178.102:1880/vu-overlay/taste", fixed_size=False)
+cfg.icon_size = ConfigInteger(default=56, limits=(16, 200))
+cfg.image_height = ConfigInteger(default=240, limits=(40, 700))
+cfg.images_lan_only = ConfigYesNo(default=True)
 
 
 # ---------------------------------------------------------------------------
@@ -172,8 +188,15 @@ def build_params(data):
         "margin_bottom": to_int(data.get("margin_bottom"), cfg.margin_bottom.value, 0, 800),
         "radius": to_int(data.get("radius"), cfg.radius.value, 0, 50),
     }
-    if not p["text"].strip() and not p["title"].strip():
-        raise ValueError("kein Text angegeben (text oder title)")
+    p["image"] = to_native(data.get("image", "")).strip()
+    p["icon"] = to_native(data.get("icon", "")).strip()
+    p["icon_size"] = to_int(data.get("icon_size"), cfg.icon_size.value, 16, 200)
+    p["image_height"] = to_int(data.get("image_height"), cfg.image_height.value, 40, 700)
+    for key in ("image", "icon"):
+        if p[key]:
+            check_image_source(p[key])
+    if not p["text"].strip() and not p["title"].strip() and not p["image"]:
+        raise ValueError("kein Inhalt angegeben (text, title oder image)")
     bg_default = parse_rgb(cfg.bgcolor.value, "0050A0")
     fg_default = parse_rgb(cfg.textcolor.value, "FFFFFF")
     opacity = to_int(data.get("opacity"), cfg.opacity.value, 0, 100)
@@ -236,33 +259,182 @@ class StandbyError(Exception):
 
 
 # ---------------------------------------------------------------------------
+# Bilder und Symbole
+# ---------------------------------------------------------------------------
+IMAGE_MAX_BYTES = 3 * 1024 * 1024
+IMAGE_TIMEOUT = 8
+_img_counter = [0]
+
+
+def _is_lan_host(host):
+    host = (host or "").lower().strip("[]")
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith((".local", ".lan", ".fritz.box", ".home", ".internal")):
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(x.isdigit() for x in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return a == 10 or a == 127 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31) or (a == 169 and b == 254)
+    return "." not in host          # Rechnername ohne Domain, z. B. "nodered"
+
+
+def check_image_source(src):
+    """Erlaubt: http(s)-Adressen (standardmaessig nur Heimnetz) oder Dateien auf der Box."""
+    if src.startswith("/"):
+        if ".." in src or not src.lower().endswith((".png", ".jpg", ".jpeg")):
+            raise ValueError("Bilddatei muss .png oder .jpg sein: %s" % src)
+        return
+    low = src.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        raise ValueError("Bildadresse muss mit http:// beginnen: %s" % src)
+    host = low.split("://", 1)[1].split("/", 1)[0].split("@")[-1]
+    host = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if cfg.images_lan_only.value and not _is_lan_host(host):
+        raise ValueError("Bilder sind nur aus dem Heimnetz erlaubt (Einstellung im Plugin-Menü): %s" % host)
+
+
+def fetch_images(params, done):
+    """Laedt icon/image herunter; ruft done({key: pfad oder None}) auf, wenn alles fertig ist."""
+    jobs = [k for k in ("icon", "image") if params.get(k)]
+    results = {}
+    if not jobs:
+        done(results)
+        return
+    pending = [len(jobs)]
+
+    def finish(key, path):
+        results[key] = path
+        pending[0] -= 1
+        if pending[0] == 0:
+            done(results)
+
+    for key in jobs:
+        src = params[key]
+        if src.startswith("/"):
+            finish(key, src if os.path.isfile(src) else None)
+        else:
+            _img_counter[0] += 1
+            download(src, "/tmp/NodeRedOverlay_%s_%d.img" % (key, _img_counter[0] % 20), lambda path, k=key: finish(k, path))
+
+
+def download(url, target, cb):
+    state = {"done": False}
+
+    def once(path):
+        if not state["done"]:
+            state["done"] = True
+            cb(path)
+    try:
+        from twisted.web.client import Agent, RedirectAgent, readBody
+        agent = RedirectAgent(Agent(reactor, connectTimeout=5))
+        d = agent.request(b"GET", url.encode("utf-8") if not PY2 else url)
+    except Exception as e:
+        print(LOG, "Bild nicht ladbar:", e)
+        once(None)
+        return
+    timer = reactor.callLater(IMAGE_TIMEOUT, d.cancel)
+
+    def got_response(resp):
+        if resp.code != 200:
+            raise ValueError("HTTP %d" % resp.code)
+        length = resp.length if isinstance(resp.length, int) else 0
+        if length > IMAGE_MAX_BYTES:
+            raise ValueError("Bild zu gross (%d Bytes)" % length)
+        return readBody(resp)
+
+    def got_body(body):
+        if len(body) > IMAGE_MAX_BYTES:
+            raise ValueError("Bild zu gross")
+        with open(target, "wb") as f:
+            f.write(body)
+        return target
+
+    def ok(path):
+        if timer.active():
+            timer.cancel()
+        once(path)
+
+    def fail(err):
+        if timer.active():
+            timer.cancel()
+        print(LOG, "Bild nicht ladbar:", url, err.getErrorMessage())
+        once(None)
+    d.addCallback(got_response)
+    d.addCallback(got_body)
+    d.addCallbacks(ok, fail)
+
+
+def load_pixmap(path, w, h):
+    """Bild skaliert (Seitenverhaeltnis bleibt) laden; gibt (pixmap, breite, hoehe) oder None zurueck."""
+    if not path or ePicLoad is None:
+        return None
+    try:
+        pl = ePicLoad()
+        pl.setPara((w, h, 1, 1, False, 1, "#00000000"))
+        if pl.startDecode(path, 0, 0, False) != 0:
+            return None
+        ptr = pl.getData()
+        if ptr is None:
+            return None
+        try:
+            sz = ptr.size()
+            pw, ph = sz.width(), sz.height()
+        except Exception:
+            pw, ph = w, h
+        return ptr, pw, ph
+    except Exception as e:
+        print(LOG, "Bild nicht darstellbar:", e)
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Die Box auf dem Bildschirm
 # ---------------------------------------------------------------------------
-SKIN_HEAD = """<screen name="NodeRedOverlayBox" position="0,0" size="%(w)d,%(h)d" flags="wfNoBorder" backgroundColor="#FF000000" zPosition="20">"""
+def zposition():
+    try:
+        return max(1, min(999, int(cfg.zposition.value)))
+    except Exception:
+        return 100
+
+
+SKIN_HEAD = """<screen name="NodeRedOverlayBox" position="0,0" size="%(w)d,%(h)d" flags="wfNoBorder" backgroundColor="#FF000000" zPosition="%(z)d">"""
 SKIN_BG_CANVAS = """<widget source="canvas" render="Canvas" position="0,0" size="%(w)d,%(h)d" zPosition="0" />"""
 SKIN_BG_LABEL = """<widget name="bg" position="0,0" size="%(w)d,%(h)d" backgroundColor="%(bg)s" zPosition="0" />"""
-SKIN_TEXT = """<widget name="title2" position="%(pad1)d,%(pad)d" size="%(inner)d,%(h)d" font="%(tfont)s;%(tfs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="1" />
-    <widget name="title" position="%(pad)d,%(pad)d" size="%(inner)d,%(h)d" font="%(tfont)s;%(tfs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="2" />
-    <widget name="text" position="%(pad)d,%(pad)d" size="%(inner)d,%(h)d" font="Regular;%(fs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="2" />
+SKIN_TEXT = """<widget name="icon" position="%(pad)d,%(pad)d" size="%(isz)d,%(isz)d" zPosition="2" alphatest="blend" />
+    <widget name="image" position="%(pad)d,%(pad)d" size="%(inner)d,%(imgh)d" zPosition="2" alphatest="blend" />
+    <widget name="title2" position="%(tx1)d,%(pad)d" size="%(tw)d,%(h)d" font="%(tfont)s;%(tfs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="1" />
+    <widget name="title" position="%(tx)d,%(pad)d" size="%(tw)d,%(h)d" font="%(tfont)s;%(tfs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="2" />
+    <widget name="text" position="%(xx)d,%(pad)d" size="%(xw)d,%(h)d" font="Regular;%(fs)d" foregroundColor="%(fg)s" backgroundColor="%(bg)s" transparent="1" zPosition="2" />
 </screen>"""
 
 
 class NodeRedOverlayBox(Screen):
-    def __init__(self, session, params):
+    def __init__(self, session, params, files=None):
         desk = getDesktop(0).size()
         self.params = params
+        files = files or {}
         self.box_width = min(params["width"], desk.width() - 20)
         self.inner = max(self.box_width - 2 * params["padding"], 20)
         self.max_height = desk.height() - params["margin_bottom"] - 20
         self.box_height = self.max_height
         self.use_canvas = HAS_CANVAS and params["radius"] > 0
         self.fake_bold = TITLE_FONT is None
+        pad = params["padding"]
+        self.gap = max(pad // 2, 4)
+        self.isz = min(params["icon_size"], self.inner // 2)
+        self.icon_pix = load_pixmap(files.get("icon"), self.isz, self.isz)
+        self.image_pix = load_pixmap(files.get("image"), self.inner, params["image_height"])
+        shift = (self.isz + self.gap) if self.icon_pix else 0
+        self.title_x, self.title_w = pad + shift, self.inner - shift
+        beside = self.icon_pix is not None and self.image_pix is None
+        self.text_x, self.text_w = (self.title_x, self.title_w) if beside else (pad, self.inner)
         Screen.__init__(self, session)
         self.skinName = "NodeRedOverlayBox_dynamic"
         values = {
-            "w": self.box_width, "h": self.max_height, "inner": self.inner,
-            "pad": params["padding"], "pad1": params["padding"] + 1, "bg": params["bg"], "fg": params["fg"],
+            "w": self.box_width, "h": self.max_height, "inner": self.inner, "z": zposition(),
+            "pad": pad, "bg": params["bg"], "fg": params["fg"],
             "fs": params["fontsize"], "tfs": params["titlefontsize"], "tfont": TITLE_FONT or "Regular",
+            "isz": self.isz, "imgh": params["image_height"],
+            "tx": self.title_x, "tx1": self.title_x + 1, "tw": self.title_w, "xx": self.text_x, "xw": self.text_w,
         }
         self.skin = "\n\t".join([SKIN_HEAD % values, (SKIN_BG_CANVAS if self.use_canvas else SKIN_BG_LABEL) % values, SKIN_TEXT % values])
         if self.use_canvas:
@@ -272,30 +444,63 @@ class NodeRedOverlayBox(Screen):
         self["title"] = Label(params["title"])
         self["title2"] = Label(params["title"] if self.fake_bold else "")
         self["text"] = Label(params["text"])
+        self["icon"] = Pixmap()
+        self["image"] = Pixmap()
 
     def relayout(self):
-        """Hoehe an den Text anpassen (wird nach instantiateDialog aufgerufen)."""
+        """Elemente anordnen und Hoehe anpassen (wird nach instantiateDialog aufgerufen)."""
         pad = self.params["padding"]
-        gap = max(pad // 2, 4)
-        present = [n for n in ("title", "text") if self.params[n].strip()]
+        gap = self.gap
+        has_title = bool(self.params["title"].strip())
+        has_text = bool(self.params["text"].strip())
         y = pad
-        for i, name in enumerate(present):
+
+        def place_label(name, x, w, y):
             inst = self[name].instance
+            inst.resize(eSize(w, self.max_height))
             h = inst.calculateSize().height() + 6
             h = min(h, max(self.max_height - y - pad, 10))
-            inst.resize(eSize(self.inner, h))
-            inst.move(ePoint(pad, y))
-            if name == "title":
-                self["title2"].instance.resize(eSize(self.inner, h))
-                self["title2"].instance.move(ePoint(pad + 1, y))
-            y += h
-            if i < len(present) - 1:
-                y += gap
-        for name in ("title", "text"):
-            if name not in present:
-                self[name].hide()
-        if "title" not in present or not self.fake_bold:
+            inst.resize(eSize(w, h))
+            inst.move(ePoint(x, y))
+            return h
+
+        if self.icon_pix:
+            ptr, pw, ph = self.icon_pix
+            self["icon"].instance.setPixmap(ptr)
+            self["icon"].instance.resize(eSize(pw, ph))
+            self["icon"].instance.move(ePoint(pad + (self.isz - pw) // 2, pad + (self.isz - ph) // 2))
+        else:
+            self["icon"].hide()
+        if has_title:
+            th = place_label("title", self.title_x, self.title_w, y)
+            if self.fake_bold:
+                self["title2"].instance.resize(eSize(self.title_w, th))
+                self["title2"].instance.move(ePoint(self.title_x + 1, y))
+            y += th
+        else:
+            self["title"].hide()
+        if not has_title or not self.fake_bold:
             self["title2"].hide()
+        if self.icon_pix and (self.image_pix or not has_text):
+            y = max(y, pad + self.isz)
+        if self.image_pix:
+            ptr, pw, ph = self.image_pix
+            if y > pad:
+                y += gap
+            self["image"].instance.setPixmap(ptr)
+            self["image"].instance.resize(eSize(pw, ph))
+            self["image"].instance.move(ePoint(pad + (self.inner - pw) // 2, y))
+            y += ph
+        else:
+            self["image"].hide()
+        if has_text:
+            if y > pad:
+                y += gap
+            y += place_label("text", self.text_x, self.text_w, y)
+        else:
+            self["text"].hide()
+        if self.icon_pix:
+            y = max(y, pad + self.isz)
         self.box_height = min(y + pad, self.max_height)
         if self.use_canvas:
             self.draw_rounded(self.box_width, self.box_height, self.params["radius"], argb_int(self.params["bg"]))
@@ -327,7 +532,10 @@ class OverlayController(object):
     def __init__(self, session):
         self.session = session
         self.dialogs = {"popup": None, "overlay": None}
+        self.shown_with = {"popup": None, "overlay": None}    # (params, files) zum Neuzeichnen
+        self._front_pending = False
         self.texts = {"popup": "", "overlay": ""}
+        self.generation = {}
         self.popup_timer = eTimer()
         self.overlay_timer = eTimer()
         try:
@@ -341,10 +549,25 @@ class OverlayController(object):
         if Screens.Standby.inStandby:
             raise StandbyError("Receiver ist im Standby")
         slot = params["mode"]
+        self.generation[slot] = self.generation.get(slot, 0) + 1
+        if params.get("image") or params.get("icon"):
+            gen = self.generation[slot]
+
+            def done(files):
+                if self.generation.get(slot) == gen and not Screens.Standby.inStandby:
+                    self._display(params, files)
+            fetch_images(params, done)
+            return {"shown": slot, "loading": True,
+                "timeout": params["timeout"] if slot == "popup" else params["overlay_timeout"]}
+        return self._display(params, {})
+
+    def _display(self, params, files):
+        slot = params["mode"]
         self._destroy(slot)
-        dlg = self.session.instantiateDialog(NodeRedOverlayBox, params)
+        dlg = self.session.instantiateDialog(NodeRedOverlayBox, params, files)
         dlg.relayout()
         self.dialogs[slot] = dlg
+        self.shown_with[slot] = (params, files)
         self.texts[slot] = params["text"]
         self._position()
         dlg.show()
@@ -358,13 +581,19 @@ class OverlayController(object):
             timeout = params["overlay_timeout"]
             if timeout > 0:
                 self.overlay_timer.start(timeout * 1000, True)
-        return {"shown": slot, "width": dlg.box_width, "height": dlg.box_height, "timeout": timeout}
+        result = {"shown": slot, "width": dlg.box_width, "height": dlg.box_height, "timeout": timeout}
+        if params.get("image"):
+            result["image"] = dlg.image_pix is not None
+        if params.get("icon"):
+            result["icon"] = dlg.icon_pix is not None
+        return result
 
     def hide(self, target="all"):
         if target not in ("popup", "overlay", "all"):
             raise ValueError("target muss 'popup', 'overlay' oder 'all' sein")
         targets = ("popup", "overlay") if target == "all" else (target,)
         for t in targets:
+            self.generation[t] = self.generation.get(t, 0) + 1    # laufende Bild-Ladevorgaenge verwerfen
             if t == "popup":
                 self.popup_timer.stop()
             else:
@@ -388,6 +617,7 @@ class OverlayController(object):
             "overlay_text": to_native(self.texts["overlay"]) if self.dialogs["overlay"] else "",
             "standby": bool(Screens.Standby.inStandby),
             "version": VERSION,
+            "zposition": zposition(),
             "rounded": HAS_CANVAS,
             "bold_font": TITLE_FONT is not None,
         }
@@ -395,9 +625,80 @@ class OverlayController(object):
     def isShown(self, slot):
         return self.dialogs.get(slot) is not None
 
+    def bring_to_front(self):
+        """Sichtbare Boxen neu erzeugen, damit sie vor einem gerade geoeffneten Bildschirm liegen
+        (z. B. beim Start der Wiedergabe). Timer und Anzeigedauer laufen unveraendert weiter."""
+        if self._front_pending:
+            return
+        if not any(self.dialogs.values()):
+            return
+        self._front_pending = True
+
+        def redo():
+            self._front_pending = False
+            for slot in ("overlay", "popup"):
+                old = self.dialogs.get(slot)
+                data = self.shown_with.get(slot)
+                if old is None or data is None or Screens.Standby.inStandby:
+                    continue
+                params, files = data
+                try:
+                    dlg = self.session.instantiateDialog(NodeRedOverlayBox, params, files)
+                    dlg.relayout()
+                    self.dialogs[slot] = dlg
+                    old.hide()
+                    self.session.deleteDialog(old)
+                except Exception as e:
+                    print(LOG, "Nach-vorn-holen fehlgeschlagen:", e)
+                    continue
+            self._position()
+            for slot in ("overlay", "popup"):
+                if self.dialogs.get(slot) is not None:
+                    self.dialogs[slot].show()
+        try:
+            reactor.callLater(0.3, redo)      # erst nachdem der neue Bildschirm aufgebaut ist
+        except Exception:
+            redo()
+
+    def debug(self):
+        """Diagnose fuer die Fehlersuche: welcher Bildschirm aktiv ist und auf welcher Ebene alles liegt."""
+        def info(dlg):
+            d = {"class": dlg.__class__.__name__, "shown": bool(getattr(dlg, "shown", False))}
+            try:
+                for k, v in getattr(dlg, "skinAttributes", None) or []:
+                    if k in ("zPosition", "position", "size"):
+                        d[k] = to_native(v) if not isinstance(v, (int, tuple)) else v
+            except Exception:
+                pass
+            try:
+                pos, size = dlg.instance.position(), dlg.instance.size()
+                d["position"] = "%d,%d" % (pos.x(), pos.y())
+                d["size"] = "%d,%d" % (size.width(), size.height())
+            except Exception:
+                pass
+            return d
+        sess = self.session
+        stack = []
+        try:
+            stack = [info(x[0] if isinstance(x, tuple) else x) for x in getattr(sess, "dialog_stack", [])]
+        except Exception:
+            pass
+        cur = getattr(sess, "current_dialog", None)
+        boxes = {}
+        for slot, dlg in self.dialogs.items():
+            if dlg is not None:
+                b = info(dlg)
+                b["zPosition"] = zposition()
+                boxes[slot] = b
+        return {"version": VERSION, "zposition": zposition(), "current_screen": info(cur) if cur is not None else None,
+                "dialog_stack": stack, "boxes": boxes, "playback": is_playback_screen(cur),
+                "hotkey": to_native(cfg.hotkey.value), "hotkey_play": to_native(cfg.hotkey_play.value),
+                "standby": bool(Screens.Standby.inStandby)}
+
     def _destroy(self, slot):
         dlg = self.dialogs.get(slot)
         self.dialogs[slot] = None
+        self.shown_with[slot] = None
         self.texts[slot] = ""
         if dlg is not None:
             try:
@@ -430,7 +731,7 @@ class OverlayController(object):
 # ---------------------------------------------------------------------------
 # HTTP-API
 # ---------------------------------------------------------------------------
-ENDPOINTS = ["/api/show", "/api/hide", "/api/status"]
+ENDPOINTS = ["/api/show", "/api/hide", "/api/status", "/api/debug"]
 
 
 class ApiResource(resource.Resource):
@@ -500,6 +801,8 @@ class ApiResource(resource.Resource):
                 result = self.controller.hide(to_native(data.get("target", "all")).lower() or "all")
             elif path == "/api/status":
                 result = self.controller.status()
+            elif path == "/api/debug":
+                result = self.controller.debug()
             else:
                 return self._reply(request, 404, {"ok": False, "error": "unbekannter Pfad", "endpoints": ENDPOINTS})
         except StandbyError as e:
@@ -576,10 +879,15 @@ class NodeRedOverlaySetup(ConfigListScreen, Screen):
             getConfigListEntry("Abstand unten", cfg.margin_bottom),
             getConfigListEntry("Eckenradius (0 = eckig)", cfg.radius),
             getConfigListEntry("Taste zum Ein-/Ausblenden", cfg.hotkey),
+            getConfigListEntry("Taste bei Wiedergabe von Aufnahmen", cfg.hotkey_play),
             getConfigListEntry("Node-RED-Adresse für die Taste", cfg.nodered_url),
+            getConfigListEntry("Größe von Symbolen/Logos (Pixel)", cfg.icon_size),
+            getConfigListEntry("Maximale Bildhöhe (Pixel)", cfg.image_height),
+            getConfigListEntry("Bilder nur aus dem Heimnetz", cfg.images_lan_only),
             getConfigListEntry("Hintergrundfarbe", cfg.bgcolor),
             getConfigListEntry("Deckkraft Hintergrund (%)", cfg.opacity),
             getConfigListEntry("Schriftfarbe", cfg.textcolor),
+            getConfigListEntry("Ebene der Box (höher = weiter vorn)", cfg.zposition),
         ]
         ConfigListScreen.__init__(self, entries, session=session)
         self["nro_actions"] = ActionMap(["SetupActions", "ColorActions"], {
@@ -653,8 +961,12 @@ KEYMAP_XML = """<keymap>
         <key id="KEY_TEXT" mapto="text_b" flags="b" />
         <key id="KEY_TEXT" mapto="text_l" flags="l" />
     </map>
+    <map context="NodeRedOverlayPlaybackActions">
+%s
+    </map>
 </keymap>
-"""
+""" % "\n".join('        <key id="KEY_%s" mapto="p_%s_%s" flags="%s" />' % (k.upper(), k, f, f)
+                   for k in ("red", "green", "yellow", "blue", "text", "info", "help") for f in ("m", "b", "l"))
 KEYMAP_FILE = "/tmp/NodeRedOverlay_keymap.xml"
 
 
@@ -670,9 +982,12 @@ def load_keymap():
         return False
 
 
-def key_event(key, flag):
-    """Gibt 1 zurueck, wenn die Taste von uns verarbeitet wurde, sonst 0 (normale Funktion)."""
+def key_event(key, flag, where="live"):
+    """Gibt 1 zurueck, wenn die Taste von uns verarbeitet wurde, sonst 0 (normale Funktion).
+    where: "live" = Fernsehbild (InfoBar), "play" = Wiedergabe einer Aufnahme (MoviePlayer)."""
     mode = cfg.hotkey.value
+    if where == "play" and cfg.hotkey_play.value != "same":
+        mode = cfg.hotkey_play.value
     if mode == "off" or not mode.startswith(key + "_"):
         return 0
     if mode.endswith("_short"):
@@ -686,43 +1001,84 @@ def key_event(key, flag):
     return 0
 
 
-def make_actions():
+def make_actions(where="live"):
     acts = {}
+    if where == "play":
+        for key in ("red", "green", "yellow", "blue", "text", "info", "help"):
+            for flag in ("m", "b", "l"):
+                acts["p_%s_%s" % (key, flag)] = (lambda k=key, f=flag: key_event(k, f, "play"))
+        return acts
     for key in ("green", "yellow", "text"):
         for flag in ("m", "b", "l"):
             acts["%s_%s" % (key, flag)] = (lambda k=key, f=flag: key_event(k, f))
     return acts
 
 
+def _movieplayer_class():
+    try:
+        from Screens.InfoBar import MoviePlayer
+        return MoviePlayer
+    except Exception:
+        return None
+
+
+def is_playback_screen(screen):
+    mp = _movieplayer_class()
+    if screen is None:
+        return False
+    if mp is not None and isinstance(screen, mp):
+        return True
+    return "MoviePlayer" in screen.__class__.__name__
+
+
 def install_infobar_hook():
-    """Haengt eine Tastenbelegung mit hoher Prioritaet an das TV-Bild (InfoBar)."""
+    """Haengt die Tastenbelegung an das Fernsehbild (InfoBar) und an die Wiedergabe (MoviePlayer)."""
     try:
         from Screens.InfoBar import InfoBar
     except Exception as e:
         print(LOG, "InfoBar nicht gefunden:", e)
         return
-    if getattr(InfoBar, "_nro_hooked", False):
-        return
-    orig_init = InfoBar.__init__
+    mp = _movieplayer_class()
+    if not getattr(InfoBar, "_nro_hooked", False):
+        orig_init = InfoBar.__init__
 
-    def new_init(self, *args, **kwargs):
-        orig_init(self, *args, **kwargs)
-        attach_actions(self)
-    InfoBar.__init__ = new_init
-    InfoBar._nro_hooked = True
-    inst = getattr(InfoBar, "instance", None)
-    if inst is not None:
-        attach_actions(inst, running=True)
+        def new_init(self, *args, **kwargs):
+            orig_init(self, *args, **kwargs)
+            if not is_playback_screen(self):          # falls ein Player von InfoBar abgeleitet ist
+                attach_actions(self, "live")
+        InfoBar.__init__ = new_init
+        InfoBar._nro_hooked = True
+        inst = getattr(InfoBar, "instance", None)
+        if inst is not None:
+            attach_actions(inst, "live", running=True)
+    if mp is not None and not getattr(mp, "_nro_hooked", False):
+        orig_mp_init = mp.__init__
+
+        def new_mp_init(self, *args, **kwargs):
+            orig_mp_init(self, *args, **kwargs)
+            attach_actions(self, "play")
+        mp.__init__ = new_mp_init
+        mp._nro_hooked = True
+    elif mp is None:
+        print(LOG, "MoviePlayer nicht gefunden - Taste nur im Live-TV")
 
 
-def attach_actions(screen, running=False):
+def attach_actions(screen, where="live", running=False):
+    name = "NodeRedOverlayHotkeyActions" if where == "live" else "NodeRedOverlayPlaybackActions"
     try:
-        amap = ActionMap(["NodeRedOverlayHotkeyActions"], make_actions(), -10)
-        screen["NodeRedOverlayHotkeyActions"] = amap
+        amap = ActionMap([name], make_actions(where), -10)
+        screen[name] = amap
         if running:
             amap.execBegin()
     except Exception as e:
         print(LOG, "Tastenbelegung nicht aktiv:", e)
+    # Wird dieser Bildschirm (wieder) aktiv, sichtbare Boxen nach vorn holen
+    try:
+        hooks = getattr(screen, "onExecBegin", None)
+        if hooks is not None:
+            hooks.append(lambda: _controller is not None and _controller.bring_to_front())
+    except Exception as e:
+        print(LOG, "Nach-vorn-holen nicht aktiv:", e)
 
 
 _remote_busy = [False]

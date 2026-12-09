@@ -3,17 +3,18 @@
 **Daten aus Node-RED als Einblendung auf dem Fernseher – für VU+ und andere Enigma2-Receiver.**
 *Show Node-RED data as an on-screen overlay on your TV – for VU+ and other Enigma2 receivers.* → [English below](#english)
 
-Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blendet Texte und Messwerte in einer blauen, halbtransparenten Box mit runden Ecken unten rechts über das laufende Fernsehbild ein. Das Programm läuft weiter, die Fernbedienung bleibt bedienbar.
+Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blendet Texte und Messwerte in einer anthrazitfarbenen, halbtransparenten Box mit runden Ecken unten rechts über das laufende Fernsehbild ein. Das Programm läuft weiter, die Fernbedienung bleibt bedienbar.
 
 ## Downloads
 
 | Datei | Inhalt |
 | --- | --- |
-| [Releases](../../releases) | Plugin als ZIP, ausführliche Anleitung (PDF, 34 Seiten), Kurzanleitung (PDF, 2 Seiten) |
+| [Releases](../../releases) | Plugin als ZIP, ausführliche Anleitung (PDF, 43 Seiten), Bilder-Flow erklärt (PDF), Kurzanleitung (PDF, 2 Seiten) |
 | [`NodeRedOverlay/`](NodeRedOverlay) | Quellcode des Plugins (2 Dateien) |
 | [`node-red/NodeRed-Flow-VU-Overlay.json`](node-red/NodeRed-Flow-VU-Overlay.json) | Beispiel-Flow zum Import in Node-RED |
-| [`node-red/NodeRed-Overlay-Rotation.json`](node-red/NodeRed-Overlay-Rotation.json) | Rotation: mehrere Werte blockweise im Wechsel einblenden |
+| [`node-red/NodeRed-Overlay-Rotation.json`](node-red/NodeRed-Overlay-Rotation.json) | Rotation: mehrere Werte blockweise im Wechsel einblenden, Hintergrundfarbe abhängig vom Wert |
 | [`node-red/NodeRed-Overlay-Taste.json`](node-red/NodeRed-Overlay-Taste.json) | Empfang des Tastendrucks vom Receiver (Start/Stopp der Rotation) |
+| [`node-red/NodeRed-Overlay-Bilder.json`](node-red/NodeRed-Overlay-Bilder.json) | Bilder und Symbole für den Receiver bereitstellen (mit Beispielbildern) |
 
 ## Funktionen
 
@@ -22,8 +23,10 @@ Türklingel, Waschmaschine fertig, Raumtemperatur, Wetterdaten: Das Plugin blend
 - Farbe, Deckkraft, Schriftgröße, Breite, Abstände, Eckenradius und Dauer einstellbar – im Plugin-Menü und pro Befehl
 - Eigene HTTP-Schnittstelle (Port 8099): `/api/show`, `/api/hide`, `/api/status`
 - Overlays können sich nach einer angegebenen Zeit selbst ausblenden (ab Version 1.2)
-- Rotation für Node-RED: viele Werte blockweise im Wechsel, mit Hinweis auf veraltete Daten
+- Rotation für Node-RED: viele Werte blockweise im Wechsel, Farbregeln je Wert (z. B. Frost blau), Hinweis auf veraltete Daten
 - Ein- und Ausblenden per Fernbedienung (Standard: grüne Taste im TV-Bild, ab Version 1.3)
+- Fotos und Symbole/Logos aus dem Heimnetz in der Box (JPG, PNG, ab Version 1.4)
+- Funktioniert auch während der Wiedergabe von Aufnahmen, mit eigener Taste (ab Version 1.5)
 - Optionales Token als Schutz im Heimnetz
 - Läuft unter Python 2.7 und Python 3
 
@@ -62,11 +65,14 @@ curl -X POST http://192.168.178.21:8099/api/show \
 | `title` | leer | fette Titelzeile |
 | `mode` | `popup` | `popup` oder `overlay` |
 | `timeout` | 10 / – | Popup: Dauer in Sekunden, 0 = bis zum Ausblenden. Overlay: nur wenn angegeben, dann blendet es sich danach aus |
-| `bgcolor` / `textcolor` | `#0050A0` / `#FFFFFF` | Farben |
-| `opacity` | 80 | Deckkraft des Hintergrunds in % |
+| `bgcolor` / `textcolor` | `#343A40` / `#FFFFFF` | Farben |
+| `opacity` | 60 | Deckkraft des Hintergrunds in % |
 | `width`, `fontsize`, `titlefontsize` | 520, 28, 32 | Größen in Pixeln |
-| `margin_right`, `margin_bottom` | 24, 24 | Abstand zum Bildrand |
-| `radius` | 12 | Eckenradius, 0 = eckig |
+| `margin_right`, `margin_bottom` | 4, 4 | Abstand zum Bildrand |
+| `radius` | 25 | Eckenradius, 0 = eckig |
+| `icon` | – | Adresse eines Symbols/Logos links neben der Überschrift |
+| `image` | – | Adresse eines Fotos unter der Überschrift |
+| `icon_size`, `image_height` | 56, 240 | Symbolgröße bzw. maximale Fotohöhe in Pixeln |
 
 ## Lizenz
 
@@ -79,9 +85,9 @@ Nutzung auf eigene Gefahr. VU+ und alle anderen genannten Marken gehören ihren 
 <a name="english"></a>
 ## English
 
-Doorbell, laundry done, room temperature, weather data: this Enigma2 plugin shows text and readings in a semi-transparent blue box with rounded corners in the bottom-right corner of the live TV picture. The programme keeps running and the remote control stays fully usable.
+Doorbell, laundry done, room temperature, weather data: this Enigma2 plugin shows text and readings in a semi-transparent anthracite box with rounded corners in the bottom-right corner of the live TV picture. The programme keeps running and the remote control stays fully usable.
 
-**Features:** popup (disappears after a set time) and overlay (stays on screen, optionally hides itself after a given `timeout`), a rotation node for Node-RED that cycles through blocks of values, start/stop with a remote-control key (default: green), bold title line, configurable colour, opacity, font size, width, margins, corner radius and duration (plugin menu or per command), its own HTTP API on port 8099 (`/api/show`, `/api/hide`, `/api/status`), optional token, Python 2.7 and 3.
+**Features:** popup (disappears after a set time) and overlay (stays on screen, optionally hides itself after a given `timeout`), a rotation node for Node-RED that cycles through blocks of values with value-based colour rules, start/stop with a remote-control key (default: green; a separate key during playback of recordings), works during recording playback (1.5), photos and icons/logos from the home network, bold title line, configurable colour, opacity, font size, width, margins, corner radius and duration (plugin menu or per command), its own HTTP API on port 8099 (`/api/show`, `/api/hide`, `/api/status`, `/api/debug`), optional token, Python 2.7 and 3.
 
 **Requirements:** an Enigma2 receiver (tested with VU+ Solo² and VTi 15.0.04), Node-RED (version 2 or later) on the same home network, and a computer to copy the files.
 
