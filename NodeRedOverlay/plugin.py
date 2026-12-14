@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-# NodeRedOverlay  -  Version 1.4
+# NodeRedOverlay  -  Version 2.0
 # Einblendungen aus Node-RED auf dem TV-Bild (Enigma2, z. B. VTi auf VU+ Solo2)
 # https://github.com/Svenne323/enigma2-nodered-overlay
 #
@@ -75,7 +75,7 @@ else:
     text_type = str
 
 LOG = "[NodeRedOverlay]"
-VERSION = "1.5"
+VERSION = "2.0"
 
 # ---------------------------------------------------------------------------
 # Einstellungen

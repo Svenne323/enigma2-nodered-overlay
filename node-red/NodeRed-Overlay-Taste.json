@@ -3,7 +3,7 @@
     "id": "6d3b8f20c15e4a01",
     "type": "comment",
     "name": "Taste am Receiver: Ausgang 2 von \"Taste auswerten\" mit \"VU+ Overlay-Rotation\" verbinden",
-    "info": "Die App (ab Version 1.3) schickt beim Tastendruck {\"aktion\":\"start\"} oder {\"aktion\":\"stop\"} an http://192.168.178.102:1880/vu-overlay/taste.\nBrowser-Test: http://192.168.178.102:1880/vu-overlay/taste?aktion=start",
+    "info": "Die App schickt beim Tastendruck {\"aktion\":\"start\"} oder {\"aktion\":\"stop\"} an http://192.168.178.102:1880/vu-overlay/taste.\nBrowser-Test: http://192.168.178.102:1880/vu-overlay/taste?aktion=start",
     "x": 390,
     "y": 300,
     "wires": []
